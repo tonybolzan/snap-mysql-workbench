@@ -4,13 +4,24 @@ set -euo pipefail
 
 # sudo snap install snapcraft --classic
 # sudo snap install lxd
+# sudo usermod -aG lxd $USER
+# reboot
 # lxd init --auto
 # snapcraft login
 
-# Latest version from mysql
-VERSION_ONLINE=$(curl -sS "http://repo.mysql.com/apt/ubuntu/dists/noble/mysql-8.0/binary-amd64/Packages" | grep -PA2 '^Package: mysql-workbench-community$'| grep -Po '^Version: \K(\d+\.\d+\.\d+)')
+# Arguments
+[[ " $@ " =~ " --cache " ]] && CACHE=true || CACHE=false
 
-VERSION_LOCAL=$(grep 'version' snapcraft.yaml |awk '{print $2}')
+# Latest version from mysql (mysql-innovation component, package mysql-workbench)
+PACKAGES_URL="http://repo.mysql.com/apt/ubuntu/dists/noble/mysql-innovation/binary-amd64/Packages"
+read -r VERSION_ONLINE SHA256_ONLINE < <(curl -sS "$PACKAGES_URL" | awk '
+    /^Package: /  { pkg = $2 }
+    /^Version: /  { ver = $2 }
+    /^SHA256: /   { if (pkg == "mysql-workbench") print ver, $2 }
+' | sed 's/-[0-9]* / /' | sort -V | tail -1)
+
+VERSION_LOCAL=$(grep -Po '^version: \K\S+' snapcraft.yaml)
+SHA256_LOCAL=$(grep -Po 'source-checksum: sha256/\K\w+' snapcraft.yaml)
 
 function echo_red() {
     echo -e "\033[0;31m${1}\033[0m"
@@ -20,10 +31,10 @@ function echo_green() {
     echo -e "\033[0;32m${1}\033[0m"
 }
 
-if [ "$VERSION_LOCAL" != "$VERSION_ONLINE" ]; then
-    echo >&2 "Version to be installed and local version don't match"
-    echo_green >&2 " - Online: ${VERSION_ONLINE}"
-    echo_red   >&2 " - Local:  ${VERSION_LOCAL}"
+if [ "$VERSION_LOCAL" != "$VERSION_ONLINE" ] || [ "$SHA256_LOCAL" != "$SHA256_ONLINE" ]; then
+    echo >&2 "Version/checksum to be installed and local version don't match"
+    echo_green >&2 " - Online: ${VERSION_ONLINE} sha256/${SHA256_ONLINE}"
+    echo_red   >&2 " - Local:  ${VERSION_LOCAL} sha256/${SHA256_LOCAL}"
     exit 1
 fi
 
@@ -33,11 +44,13 @@ sudo snap remove mysql-workbench-community
 echo_green "CleanUP old builds"
 rm -f mysql-workbench*.snap
 
-echo_green "CleanUP cache"
-snapcraft clean
+if ! $CACHE; then
+    echo_green "CleanUP cache"
+    snapcraft clean
+fi
 
 echo_green "Building Version: ${VERSION_LOCAL}"
-snapcraft
+snapcraft pack
 
 echo_green "Install Version: ${VERSION_LOCAL}"
 sudo snap install --dangerous mysql-workbench*.snap
@@ -48,7 +61,7 @@ sudo snap connect mysql-workbench-community:cups-control
 sudo snap connect mysql-workbench-community:removable-media
 
 echo_green "Run Version: ${VERSION_LOCAL}"
-snap run mysql-workbench-community --log-to-stderr
+snap run mysql-workbench-community
 
 # Deploy
 # sudo snap remove mysql-workbench-community

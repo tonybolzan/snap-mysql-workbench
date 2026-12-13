@@ -1,19 +1,28 @@
 base: core24
-compression: lzo
 name: mysql-workbench-community
 title: MySQL Workbench
-version: 8.0.38
+version: 26.10.0.1
 summary: MySQL Workbench
 description: |
-  MySQL Workbench is development, administration and data modeling tool
-  for MySQL. Besides editing and running SQL queries and scripts, it supports
-  the design of MySQL databases through a EER diagram, which is then used to
-  generate SQL scripts. Workbench also supports migration from many RDBMS
-  products to MySQL.
+  MySQL Workbench is a graphical development and administration tool for
+  MySQL, based on MySQL Shell. Besides editing and running SQL queries and
+  scripts, it supports browsing schemas, managing users and server status,
+  and connecting through SSH tunnels.
 type: app
 grade: stable
 confinement: strict
+compression: lzo
 license: GPL-2.0
+contact:
+  - https://bolzan.io
+donation:
+  - https://github.com/sponsors/tonybolzan
+issues:
+  - https://github.com/tonybolzan/snap-mysql-workbench/issues
+source-code:
+  - https://github.com/tonybolzan/snap-mysql-workbench
+website:
+  - https://github.com/tonybolzan/snap-mysql-workbench
 icon: mysql-workbench.png
 platforms:
   amd64:
@@ -22,54 +31,52 @@ platforms:
 
 apps:
   mysql-workbench-community:
-    command: usr/bin/mysql-workbench
+    # Strict snaps cannot use the setuid chrome-sandbox; standard for Electron snaps
+    command: opt/mysql-workbench/mysql-workbench --no-sandbox
     desktop: usr/share/applications/mysql-workbench.desktop
     extensions:
       - gnome
+    # Runs after the gnome extension's desktop-launch (see part "unset-python-env")
+    command-chain:
+      - bin/unset-python-env
     plugs:
       - home
       - opengl
       - network
+      - network-bind
+      - browser-support
       - ssh-keys
       - password-manager-service
       - cups-control
       - removable-media
-    environment:
-      PYTHONPATH: $SNAP/usr/lib/python3/:$SNAP/usr/lib/python3/dist-packages/:$PYTHONPATH
-      PROJSO: $SNAP/usr/lib/x86_64-linux-gnu/libproj.so
-      LD_LIBRARY_PATH: $SNAP/usr/lib/x86_64-linux-gnu
-      WB_DEST_DIR: $SNAP
 
 parts:
-  config:
-    plugin: nil
-    build-packages:
-      - curl
-      - gpg
-    override-pull: |
-      echo "deb [signed-by=/usr/share/keyrings/mysql.gpg] http://repo.mysql.com/apt/ubuntu noble mysql-8.0" > /etc/apt/sources.list.d/mysql.list
-      curl -sSL "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xB7B3B788A8D3785C" | gpg --yes --dearmor --output /usr/share/keyrings/mysql.gpg
-      apt-get -qq update
-
-  copy:
+  mysql-workbench:
     plugin: dump
-    after: [ config ]
-    source: .
+    source: https://cdn.mysql.com/Downloads/MySQLGUITools/mysql-workbench_26.10.0.1-1_amd64.deb
+    source-type: deb
+    source-checksum: sha256/daf8590178420d4e2d6ef246c21528186abdaa8965b94e871c72ef74a6c3be09
     organize:
-      lsb_release: usr/bin/lsb_release
+      "opt/MySQL Workbench": opt/mysql-workbench
+    prime:
+      - -opt/mysql-workbench/chrome-sandbox
 
-  install:
+  # desktop-launch (gnome-46-2404) always exports PYTHONPATH for the runtime's Python 3.12.
+  # Electron passes its environment to the bundled mysqlsh, whose Python 3.13 then fails
+  # to start ("SRE module mismatch"). The app does not use the runtime's Python.
+  unset-python-env:
     plugin: nil
-    after: [ copy ]
-    stage-packages:
-      - mysql-workbench-community
-      - libcanberra-gtk3-module
-      - libproj-dev
-      - python3
-      - libc-bin
+    override-build: |
+      mkdir -p "$CRAFT_PART_INSTALL/bin"
+      cat > "$CRAFT_PART_INSTALL/bin/unset-python-env" <<'EOF'
+      #!/bin/sh
+      unset PYTHONPATH PYTHONHOME
+      exec "$@"
+      EOF
+      chmod 755 "$CRAFT_PART_INSTALL/bin/unset-python-env"
 
-  fix-icon:
-    plugin: nil
-    override-build:
-      sed -i 's|Icon=mysql-workbench|Icon=/usr/share/icons/hicolor/128x128/apps/mysql-workbench.png|' $CRAFT_STAGE/usr/share/applications/mysql-workbench.desktop
-    after: [ install ]
+lint:
+  ignore:
+    # Bundled by Electron next to its binary (not from $SNAP/usr/lib)
+    - gpu:
+      - opt/mysql-workbench/libvulkan.so.1
